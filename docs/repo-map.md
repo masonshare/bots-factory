@@ -22,6 +22,7 @@ One page: where things live. Steering files point here; `scripts/check-repo-map.
 | Behavioural scenarios and results | `packs/<pack>/scenarios/`, `packs/<pack>/scenarios/results/` |
 | Sheet template, voice guide | `packs/<pack>/sheet-template.md`, `packs/<pack>/voice-guide.md` |
 | CI entrypoint and checks | `scripts/ci.sh`, `scripts/check-*` |
+| Read-only bot snapshot and routine precheck | `scripts/bot-audit/` |
 | Failing-case tests for the checks | `scripts/tests/run.sh` |
 | Scenario runner (smoke by default, `--full` explicit) | `scripts/run-scenarios.py` |
 | How scenarios are run, Windows quirks | `docs/scenario-testing.md` |

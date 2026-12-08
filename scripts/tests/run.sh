@@ -249,5 +249,11 @@ else
   echo "FAIL run-scenarios unit tests"; tail -20 "$TMP/unit.log"; failn=$((failn+1))
 fi
 
+if "$PY" -W ignore "$SRC/scripts/tests/test_bot_audit.py" >"$TMP/audit.log" 2>&1; then
+  echo "PASS bot-audit unit tests (fake bots, fake Orca)"; pass=$((pass+1))
+else
+  echo "FAIL bot-audit unit tests"; tail -20 "$TMP/audit.log"; failn=$((failn+1))
+fi
+
 echo "$pass passed, $failn failed"
 [ $failn -eq 0 ]

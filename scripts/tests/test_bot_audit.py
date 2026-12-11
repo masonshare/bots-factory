@@ -20,6 +20,8 @@ def reply(result=None, ok=True):
 time.sleep(cfg.get("sleep", 0))
 if cfg.get("broken"):
     sys.exit(3)
+if sys.argv[1:3] == ["automations", "list"]:
+    reply({"automations": cfg["automations"]}, ok=not cfg.get("automation_error"))
 if sys.argv[1:3] == ["bot", "list"]:
     reply({"bots": cfg["bots"]})
 name = sys.argv[sys.argv.index("--bot") + 1]
@@ -46,7 +48,11 @@ class BotAuditTest(unittest.TestCase):
         self.orca = os.path.join(self.tmp, "fake_orca.py")
         self.ledger = os.path.join(self.tmp, "ledger.md")
         write(self.orca, FAKE_ORCA)
-        self.cfg = {"bots": [], "own": {}, "inherited": ["fake-b", "fake-a"]}
+        self.cfg = {"bots": [], "own": {}, "inherited": ["fake-b", "fake-a"],
+                    "automations": [{"id": "fake-1", "name": "FAKE routine", "enabled": True,
+                                     "rrule": "0 8 * * *", "prompt": "FAKE SECRET prompt",
+                                     "bot": {"botId": "id-1"}, "workspaceId": "fake-workspace",
+                                     "precheck": {"command": "FAKE command"}}]}
         self.add_bot("folder-one", "id-1", "FAKE Bot Một")
         self.add_bot("folder-two", "id-2", "FAKE Bot & Hai")
 
@@ -88,6 +94,46 @@ class BotAuditTest(unittest.TestCase):
     def test_unchanged_skips(self):
         self.record()
         self.assertEqual(self.check(), (1, "KHÔNG ĐỔI: 2 bot"))
+        self.assertEqual(self.check("--skip-code", "10")[0], 10)
+
+    def test_automation_changes(self):
+        for field, value in (("enabled", False), ("rrule", "0 9 * * *"),
+                             ("prompt", "FAKE other"), ("precheck", {"command": "FAKE new"})):
+            with self.subTest(field=field):
+                self.record()
+                self.cfg["automations"][0][field] = value
+                self.save()
+                code, out = self.check("--skip-code", "10")
+                self.assertEqual(code, 0)
+                self.assertIn("automation FAKE routine", out)
+        self.record()
+        self.cfg["automations"].append({"id": "fake-2", "name": "FAKE new", "enabled": True, "prompt": "FAKE"})
+        self.save()
+        self.assertIn("automation FAKE new (mới)", self.check()[1])
+        self.record()
+        self.cfg["automations"].pop()
+        self.save()
+        self.assertIn("automation FAKE new (không còn)", self.check()[1])
+
+    def test_automation_run_fields_and_error(self):
+        self.record()
+        self.cfg["automations"][0].update({"lastRunAt": 1, "nextRunAt": 2, "updatedAt": 3})
+        self.save()
+        self.assertEqual(self.check("--skip-code", "10")[0], 10)
+        self.cfg["automation_error"] = True
+        self.save()
+        self.assertEqual(self.check("--skip-code", "10")[0], 0)
+        self.assertEqual(self.run_audit("snapshot")[0], 2)
+
+    def test_old_ledger_without_automations(self):
+        out = self.record()
+        start = out.index("```json\n") + len("```json\n")
+        end = out.index("\n```", start)
+        data = json.loads(out[start:end])
+        data.pop("automations")
+        write(self.ledger, out[:start] + json.dumps(data) + out[end:])
+        self.assertEqual(self.check("--skip-code", "10")[0], 0)
+        self.record()
         self.assertEqual(self.check("--skip-code", "10")[0], 10)
 
     def test_snapshot_holds_names_only(self):

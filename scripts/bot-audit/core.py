@@ -1,8 +1,8 @@
 """Read-only snapshot of the local Orca bots, and comparison with a ledger.
 
 Writes nothing: not into a bot home, not into the ledger, not into Orca.
-Only names, sizes and hashes leave this module, never file contents, URLs,
-command arguments or environment values. Stdlib only.
+Bot contents and automation prompts never leave this module; automation
+precheck commands are included in the snapshot. Stdlib only.
 """
 import argparse
 import hashlib
@@ -141,6 +141,25 @@ def inherited_from_orca(orca, name, cutoff):
 def take_snapshot(orca, bots_dir, limit):
     cutoff = time.monotonic() + limit * TOOLS_SHARE
     try:
+        reply = orca_json(orca, min(TOOLS_SECONDS, max(1, limit)), "automations", "list")
+    except subprocess.TimeoutExpired:
+        raise AuditError("`orca automations list` timed out")
+    if reply is None or not isinstance(reply.get("automations"), list):
+        raise AuditError("`orca automations list` failed")
+    automations = []
+    for entry in reply["automations"]:
+        if not isinstance(entry.get("id"), str) or not isinstance(entry.get("name"), str) or not isinstance(entry.get("enabled"), bool):
+            raise AuditError("`orca automations list` returned invalid configuration")
+        automation = {key: entry.get(key) for key in
+                      ("id", "name", "enabled", "rrule", "trigger", "events", "timezone", "workspaceId")}
+        automation["botId"] = (entry.get("bot") or {}).get("botId")
+        automation["precheck"] = (entry.get("precheck") or {}).get("command")
+        automation["prompt_sha256"] = hashlib.sha256(entry["prompt"].encode("utf-8")).hexdigest()
+        automations.append(automation)
+    automations.sort(key=lambda a: a["id"])
+    if len({a["id"] for a in automations}) != len(automations):
+        raise AuditError("two automations share an id")
+    try:
         listed = orca_json(orca, min(LIST_SECONDS, max(1, limit)), "bot", "list")
     except subprocess.TimeoutExpired:
         raise AuditError("`orca bot list` timed out")
@@ -177,7 +196,7 @@ def take_snapshot(orca, bots_dir, limit):
     bots.sort(key=lambda b: b["name"])
     if len({b["name"] for b in bots}) != len(bots):
         raise AuditError("two bots share a name")
-    return {"version": 1, "bots": bots}
+    return {"version": 1, "bots": bots, "automations": automations}
 
 
 def render(snapshot):
@@ -198,7 +217,7 @@ def latest_snapshot(ledger):
         data = json.loads(BLOCK.match(text[starts[-1]:]).group(1))
         if data["version"] != 1:
             raise AuditError("ledger snapshot has another version")
-        return by_name(data)
+        return data
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         raise AuditError("ledger cannot be read")
 
@@ -208,6 +227,24 @@ def by_name(snapshot):
 
 
 def differences(old, new):
+    old_bots, new_bots = by_name(old), by_name(new)
+    parts = bot_differences(old_bots, new_bots)
+    if "automations" not in old:
+        parts.append("automations (chưa có trong sổ)")
+        return parts
+    old_auto = {a["id"]: a for a in old["automations"]}
+    new_auto = {a["id"]: a for a in new["automations"]}
+    for key in sorted(set(old_auto) | set(new_auto)):
+        if key not in old_auto:
+            parts.append("automation %s (mới)" % new_auto[key]["name"])
+        elif key not in new_auto:
+            parts.append("automation %s (không còn)" % old_auto[key]["name"])
+        elif old_auto[key] != new_auto[key]:
+            parts.append("automation %s (cấu hình)" % new_auto[key]["name"])
+    return parts
+
+
+def bot_differences(old, new):
     parts = ["%s (%s)" % (name, ", ".join(k for k in COMPARED if old[name][k] != new[name][k]))
              for name in sorted(set(old) & set(new)) if old[name] != new[name]]
     parts += ["%s (bot mới)" % name for name in sorted(set(new) - set(old))]
@@ -253,12 +290,12 @@ def main(argv):
         if not args.ledger:
             raise AuditError("check needs --ledger")
         old = latest_snapshot(args.ledger)
-        new = by_name(take_snapshot(orca, args.bots_dir, limit))
+        new = take_snapshot(orca, args.bots_dir, limit)
         changed = differences(old, new)
         if changed:
             say("CÓ ĐỔI: " + "; ".join(changed))
             return 0
-        say("KHÔNG ĐỔI: %d bot" % len(new))
+        say("KHÔNG ĐỔI: %d bot" % len(new["bots"]))
         return args.skip_code
     except AuditError as exc:
         say("bot-audit: %s" % exc, sys.stderr if snapshot_mode else sys.stdout)

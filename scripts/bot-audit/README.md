@@ -1,6 +1,6 @@
 # bot-audit
 
-Read-only snapshot of the local Orca bots, used by a bot routine that should run only when a bot changed. Python 3, stdlib only. It writes nothing: no bot home, no ledger, no Orca setting.
+Read-only snapshot of the local Orca bots and automations, used by a bot routine that should run only when their configuration changed. Python 3, stdlib only. It writes nothing: no bot home, no ledger, no Orca setting.
 
 ```
 python scripts/bot-audit/bot_audit.py snapshot
@@ -21,16 +21,18 @@ Per bot returned by `orca bot list`:
 | `tools.own` | server names in the home's `.orca/bot-tools.json` |
 | `tools.inherited` | names from `orca bot tools --bot <name>` |
 
-Names, sizes and hashes only: no URL, command argument, environment value, credential or file content. No time, sign-in state or listing order.
+The top-level `automations` list comes from one `orca automations list --json` call. Each entry contains its id, name, enabled state, rrule, trigger, events, timezone, bot id, workspace id, precheck command and SHA-256 of its prompt. Run history and timestamps such as `nextRunAt`, `lastRunAt` and `updatedAt` are excluded. The precheck command is stored verbatim; do not put secrets in it. The prompt itself is never stored. Entries are ordered by id.
+
+Bot data contains names, sizes and hashes only: no URL, command argument, environment value, credential or file content. No sign-in state or listing order.
 
 ## check
 
 | Exit | Meaning |
 |---|---|
 | 0 | Run the routine: something changed, there is no ledger, the ledger cannot be read, or anything failed |
-| 1 | No bot changed (`--skip-code N` uses N instead) |
+| 1 | No bot or automation changed (`--skip-code N` uses N instead) |
 
-It prints one line saying which bot changed or what failed. It stops itself after 90 seconds (`--timeout` can only lower that) and exits 0.
+It prints one line saying which bot or automation changed or what failed. An old ledger without `automations` causes one run; the next snapshot includes the list. If listing automations fails, check exits 0 and snapshot exits 2. It stops itself after 90 seconds (`--timeout` can only lower that) and exits 0.
 
 ## Precheck command line (Windows)
 
